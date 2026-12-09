@@ -23,55 +23,17 @@ func NewImpexService(c *HACClient) *ImpexService {
 	return &ImpexService{client: c}
 }
 
+// Import runs an impex script and returns HAC's result message. Use
+// ImportResult to also learn whether the import failed and why.
 func (s *ImpexService) Import(
 	ctx context.Context,
 	q ImpexImportRequest,
 ) (string, error) {
-
-	q = applyDefaults(q)
-	form := s.client.buildForm(q)
-
-	headers := map[string]string{
-		"Content-Type": "application/x-www-form-urlencoded",
-	}
-
-	resp, err := s.client.doRequest(
-		ctx,
-		http.MethodPost,
-		"console/impex/import",
-		strings.NewReader(form.Encode()),
-		headers,
-	)
+	result, err := s.ImportResult(ctx, q)
 	if err != nil {
 		return "", err
 	}
-
-	body, err := readAllBody(resp)
-	if err != nil {
-		return "", err
-	}
-
-	doc := soup.HTMLParse(string(body))
-	if doc.Error != nil {
-		return "", doc.Error
-	}
-
-	resultTag := doc.Find("span", "id", "impexResult")
-	if resultTag.Error != nil {
-		resultTag = doc.Find("div", "class", "impexResult")
-	}
-
-	var result string
-	if resultTag.Error != nil {
-		result = ""
-	} else {
-		result = resultTag.Attrs()["data-result"]
-		if result == "" {
-			result = resultTag.FullText()
-		}
-	}
-
-	return result, nil
+	return result.Message, nil
 }
 
 func (s *ImpexService) FetchTypeAndAttributes(t TypeAttributesRequest) (*TypeAttributesResponse, error) {
@@ -171,8 +133,8 @@ func (s *ImpexService) DownloadExportZip(downloadPath string) ([]byte, error) {
 	req.Header.Set("Referer", base+"console/impex/export")
 	req.Header.Set("X-Requested-With", "XMLHttpRequest")
 	req.Header.Set("User-Agent", s.client.userAgent)
-	if s.client.csrf != "" {
-		req.Header.Set("X-CSRF-TOKEN", s.client.csrf)
+	if csrf := s.client.getCSRF(); csrf != "" {
+		req.Header.Set("X-CSRF-TOKEN", csrf)
 	}
 
 	resp, err := s.client.httpClient.Do(req)
@@ -190,19 +152,42 @@ func (s *ImpexService) DownloadExportZip(downloadPath string) ([]byte, error) {
 	return io.ReadAll(resp.Body)
 }
 
+// UploadZip imports a zip of impex files and returns HAC's result message. Use
+// UploadZipResult to also learn whether the import failed and why.
 func (s *ImpexService) UploadZip(
 	ctx context.Context,
+	req UploadFileRequest,
 	filename string,
 	fileData []byte,
 ) (string, error) {
+	result, err := s.UploadZipResult(ctx, req, filename, fileData)
+	if err != nil {
+		return "", err
+	}
+	return result.Message, nil
+}
 
+// UploadZipResult imports a zip of impex files through console/impex/import/upload.
+func (s *ImpexService) UploadZipResult(
+	ctx context.Context,
+	req UploadFileRequest,
+	filename string,
+	fileData []byte,
+) (*ImpexResult, error) {
 	var body bytes.Buffer
 	writer := multipart.NewWriter(&body)
-	_ = writer.WriteField("encoding", "UTF-8")
-	_ = writer.WriteField("validationEnum", "IMPORT_STRICT")
-	_ = writer.WriteField("maxThreads", "4")
-	_ = writer.WriteField("legacyMode", "false")
-	_ = writer.WriteField("enableCodeExecution", "true")
+	fields := [][2]string{
+		{"encoding", req.Encoding},
+		{"validationEnum", req.Validation},
+		{"maxThreads", req.MaxThreads},
+		{"legacyMode", req.LegacyMode},
+		{"enableCodeExecution", req.EnableCodeExecution},
+	}
+	for _, field := range fields {
+		if err := writer.WriteField(field[0], field[1]); err != nil {
+			return nil, fmt.Errorf("write form field %s: %w", field[0], err)
+		}
+	}
 
 	h := make(textproto.MIMEHeader)
 	h.Set("Content-Disposition", fmt.Sprintf(
@@ -213,61 +198,31 @@ func (s *ImpexService) UploadZip(
 
 	part, err := writer.CreatePart(h)
 	if err != nil {
-		return "", fmt.Errorf("failed to create multipart form field: %w", err)
+		return nil, fmt.Errorf("failed to create multipart form field: %w", err)
 	}
-
 	if _, err := part.Write(fileData); err != nil {
-		return "", fmt.Errorf("failed to write file bytes to form: %w", err)
+		return nil, fmt.Errorf("failed to write file bytes to form: %w", err)
 	}
-
 	if err := writer.Close(); err != nil {
-		return "", fmt.Errorf("failed to close multipart writer: %w", err)
+		return nil, fmt.Errorf("failed to close multipart writer: %w", err)
 	}
 
 	headers := map[string]string{
 		"Content-Type": writer.FormDataContentType(),
 		"Referer":      strings.TrimSuffix(s.client.baseURL, "/") + "/console/impex/import/upload",
 	}
-
-	resp, err := s.client.doRequest(
-		ctx,
-		http.MethodPost,
-		"console/impex/import/upload",
-		&body,
-		headers,
-	)
+	resp, err := s.client.doRequest(ctx, http.MethodPost, "console/impex/import/upload", &body,
+		headers)
 	if err != nil {
-		return "", err
-	}
-
-	if resp.StatusCode != http.StatusOK {
-		b, _ := io.ReadAll(resp.Body)
-		return "", fmt.Errorf("upload failed: status %d body: %s", resp.StatusCode, b)
+		return nil, err
 	}
 
 	respBody, err := readAllBody(resp)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
-
-	doc := soup.HTMLParse(string(respBody))
-	if doc.Error != nil {
-		return "", doc.Error
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("upload failed: %s: %s", resp.Status, htmlTitle(respBody))
 	}
-
-	resultTag := doc.Find("span", "id", "impexResult")
-	if resultTag.Error != nil {
-		resultTag = doc.Find("div", "class", "impexResult")
-	}
-
-	if resultTag.Error != nil {
-		return string(respBody), nil
-	}
-
-	result := resultTag.Attrs()["data-result"]
-	if result == "" {
-		result = resultTag.FullText()
-	}
-
-	return result, nil
+	return parseImpexResult(respBody, impexImportResultIDs)
 }

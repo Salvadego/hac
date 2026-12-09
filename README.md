@@ -52,6 +52,54 @@ func main() {
 
 ---
 
+## Sessions, re-login and profiles
+
+```go
+// Build a client from a HyCLI profile (~/.config/hycli/config.yaml).
+file, err := profile.Load("")          // "" = default path
+p, err := file.Profile("")              // "" = defaultClient
+client, err := p.NewClient(ctx)         // file session store + template overrides enabled
+
+// Reuse the stored session when there is one; log in otherwise. No network call
+// when a stored session exists.
+err = client.Auth.EnsureSession(ctx)
+```
+
+* Sessions (cookies + CSRF) are stored per base URL and user in
+  `$state/sessions/*.json` (mode 0600) and ignored after 12h.
+* When HAC answers 401/403/405 or redirects to `/login`, the client logs in again
+  once and repeats the request. Concurrent requests share that single re-login.
+  Turn it off with `Config.DisableAutoRelogin`.
+* Client entries accept `passwordCmd` (stdout is the password), `timeout` (`"5m"`) and
+  `skipTLSVerify` (defaults to `true` when absent).
+
+## Groovy templates
+
+```go
+var out struct{ Properties map[string]string `json:"properties"` }
+_, err := client.Templates.Run(ctx, hac.TemplateRun{
+	Name:   "config_get",
+	Params: map[string]any{"prefix": "mail.", "limit": 50},
+	Commit: false,
+}, &out)
+```
+
+* Templates live in `hac/templates/*.groovy` (embedded). A file with the same name in
+  `Config.TemplateDir` (`$data/templates` for profiles) overrides one.
+* Parameters reach the script as `params`, decoded from Base64 JSON, so values never
+  need escaping and cannot become code. `hac.RenderScript` does the same for any script.
+* A template starts with `// <name>: <what it does>`, documents `Params:` and `Returns:`,
+  and returns `JsonOutput.toJson(...)`. Throw an `Exception` for bad input: an
+  `assert` failure is an `Error`, which HAC turns into an HTML error page.
+* Shipped: `ping`, `config_get`, `loggers`.
+
+## Errors
+
+`GroovyResponse.Err()` returns a `*ScriptError` when HAC reported a stacktrace, and
+`FlexSearchResponse.Err()` returns a `*QueryError` when the query failed.
+
+---
+
 ## FlexibleSearch Example
 
 ```go

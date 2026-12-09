@@ -13,6 +13,16 @@ type Config struct {
 	Timeout       time.Duration
 	SkipTLSVerify bool
 	UserAgent     string
+
+	// SessionStore, when set, lets Auth.EnsureSession reuse a login across
+	// processes instead of logging in on every run.
+	SessionStore SessionStore
+	// DisableAutoRelogin turns off the single re-login and retry that happens
+	// when HAC answers as if the session expired.
+	DisableAutoRelogin bool
+	// TemplateDir, when set, holds Groovy templates that override the embedded
+	// ones by file name (for example config_get.groovy).
+	TemplateDir string
 }
 
 func (cfg *Config) sanitize() {
