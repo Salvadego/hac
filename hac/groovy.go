@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"regexp"
 	"strings"
 )
 
@@ -43,6 +44,10 @@ func (s *GroovyService) Execute(
 	if err != nil {
 		return nil, err
 	}
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("scripting console answered %s: %s", resp.Status,
+			htmlTitle(body))
+	}
 
 	var out GroovyResponse
 	if err := json.Unmarshal([]byte(body), &out); err != nil {
@@ -50,4 +55,15 @@ func (s *GroovyService) Execute(
 	}
 
 	return &out, nil
+}
+
+var htmlTitlePattern = regexp.MustCompile(`(?is)<title>\s*(.*?)\s*</title>`)
+
+// htmlTitle extracts an error page's title, which is where HAC puts the reason.
+func htmlTitle(body string) string {
+	match := htmlTitlePattern.FindStringSubmatch(body)
+	if match == nil {
+		return "no details in the response"
+	}
+	return match[1]
 }

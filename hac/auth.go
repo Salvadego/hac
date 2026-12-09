@@ -19,8 +19,58 @@ func NewAuthService(c *HACClient) *AuthService {
 
 var csrfRe = regexp.MustCompile(`name=["']_csrf["']\s+value=["'](.+?)["']`)
 
+// Login always performs a fresh login and, when a SessionStore is configured,
+// stores the new session for later runs.
 func (s *AuthService) Login(ctx context.Context) error {
+	s.client.loginMutex.Lock()
+	defer s.client.loginMutex.Unlock()
+
+	return s.login(ctx)
+}
+
+// EnsureSession reuses a stored session when there is one, without any network
+// call, and logs in otherwise. A stored session that has expired on the server
+// is detected on the first request, which then logs in again and retries.
+func (s *AuthService) EnsureSession(ctx context.Context) error {
+	store := s.client.sessionStore
+	if store == nil {
+		return s.Login(ctx)
+	}
+
+	session, err := store.Load(s.client.baseURL, s.client.username)
+	if err != nil {
+		return fmt.Errorf("load stored session: %w", err)
+	}
+	if session == nil {
+		return s.Login(ctx)
+	}
+	if session.CSRF == "" {
+		return s.Login(ctx)
+	}
+
+	s.client.loginMutex.Lock()
+	defer s.client.loginMutex.Unlock()
+
+	return s.client.restoreSession(session)
+}
+
+// ForgetSession drops the in-memory session and deletes the stored one.
+func (s *AuthService) ForgetSession() error {
+	s.client.loginMutex.Lock()
+	defer s.client.loginMutex.Unlock()
+
 	s.client.clearSession()
+	s.client.setCSRF("")
+	if s.client.sessionStore == nil {
+		return nil
+	}
+	return s.client.sessionStore.Delete(s.client.baseURL, s.client.username)
+}
+
+// login does the work of Login. The caller holds loginMutex.
+func (s *AuthService) login(ctx context.Context) error {
+	s.client.clearSession()
+	s.client.setCSRF("")
 
 	csrf, err := s.fetchInitialCSRF(ctx)
 	if err != nil {
@@ -36,10 +86,10 @@ func (s *AuthService) Login(ctx context.Context) error {
 	headers := map[string]string{
 		"Content-Type": "application/x-www-form-urlencoded",
 	}
-	resp, err := s.client.doRequest(ctx,
+	resp, err := s.client.send(ctx,
 		http.MethodPost,
 		"j_spring_security_check",
-		strings.NewReader(form.Encode()),
+		[]byte(form.Encode()),
 		headers,
 	)
 	if err != nil {
@@ -52,7 +102,7 @@ func (s *AuthService) Login(ctx context.Context) error {
 	}
 
 	if !validateLoginResponse(bodyStr) {
-		resp2, err := s.client.doRequest(ctx, http.MethodGet, "", nil, nil)
+		resp2, err := s.client.send(ctx, http.MethodGet, "", nil, nil)
 		if err != nil {
 			return fmt.Errorf("verify login: %w", err)
 		}
@@ -70,13 +120,29 @@ func (s *AuthService) Login(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("post-login csrf: %w", err)
 	}
-	s.client.csrf = newCsrf
+	s.client.setCSRF(newCsrf)
 
+	return s.saveSession()
+}
+
+func (s *AuthService) saveSession() error {
+	store := s.client.sessionStore
+	if store == nil {
+		return nil
+	}
+
+	session, err := s.client.snapshotSession()
+	if err != nil {
+		return err
+	}
+	if err := store.Save(session); err != nil {
+		return fmt.Errorf("save session: %w", err)
+	}
 	return nil
 }
 
 func (s *AuthService) fetchInitialCSRF(ctx context.Context) (string, error) {
-	resp, err := s.client.doRequest(ctx, http.MethodGet, "", nil, nil)
+	resp, err := s.client.send(ctx, http.MethodGet, "", nil, nil)
 	if err != nil {
 		return "", fmt.Errorf("get login page: %w", err)
 	}
@@ -96,7 +162,7 @@ func (s *AuthService) fetchInitialCSRF(ctx context.Context) (string, error) {
 		return "", err
 	}
 
-	s.client.csrf = csrf
+	s.client.setCSRF(csrf)
 	return csrf, nil
 }
 

@@ -170,3 +170,14 @@ const (
 	LogLevelOff   LogLevelName = "OFF"
 	LogLevelWarn  LogLevelName = "WARN"
 )
+
+// UploadFileRequest holds the form fields sent with a zip upload to
+// console/impex/import/upload. Values are sent verbatim, so callers set every
+// field explicitly (for example Validation: string(ImportStrict), MaxThreads: "4").
+type UploadFileRequest struct {
+	Encoding            string
+	Validation          string
+	MaxThreads          string
+	LegacyMode          string
+	EnableCodeExecution string
+}
