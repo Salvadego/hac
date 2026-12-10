@@ -52,6 +52,30 @@ type Client struct {
 	// SkipTLSVerify defaults to true when absent, matching HyCLI's historic
 	// --skip-verify default. Set it to false for servers with a valid certificate.
 	SkipTLSVerify *bool `yaml:"skipTLSVerify,omitempty"`
+	// Production marks a client as production (true) or not (false). When absent,
+	// LooksLikeProduction guesses from the name and address.
+	Production *bool `yaml:"production,omitempty"`
+}
+
+// productionHints are the substrings that make a client look like production
+// when its config does not say: CCv2 production environments are "p1"
+// (e.g. api.xyz-p1-public.model-t.cc.commerce.ondemand.com).
+var productionHints = []string{"prd", "prod", "-p1-"}
+
+// LooksLikeProduction tells callers to ask before changing anything on the
+// server. The client's production setting wins; otherwise the name and address
+// are checked for productionHints, ignoring case.
+func (p *Profile) LooksLikeProduction() bool {
+	if p.Client.Production != nil {
+		return *p.Client.Production
+	}
+	haystack := strings.ToLower(p.Name + " " + p.Client.Address)
+	for _, hint := range productionHints {
+		if strings.Contains(haystack, hint) {
+			return true
+		}
+	}
+	return false
 }
 
 // Profile is a resolved client: its name, its entry and the directories to use.

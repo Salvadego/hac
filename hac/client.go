@@ -46,6 +46,11 @@ type HACClient struct {
 	PKA       *PKAnalyzerService
 	Log       *LogService
 	Templates *TemplateService
+
+	Properties *PropertyService
+	TypeSystem *TypeSystemService
+	CronJobs   *CronJobService
+	Items      *ItemService
 }
 
 func NewClient(cfg *Config) *HACClient {
@@ -76,6 +81,10 @@ func NewClient(cfg *Config) *HACClient {
 	client.PKA = NewPKAnalyzerService(client)
 	client.Log = NewLogService(client)
 	client.Templates = NewTemplateService(client, cfg.TemplateDir)
+	client.Properties = NewPropertyService(client)
+	client.TypeSystem = NewTypeSystemService(client)
+	client.CronJobs = NewCronJobService(client)
+	client.Items = NewItemService(client)
 	return client
 }
 
