@@ -31,6 +31,9 @@ type fakeHAC struct {
 	// scriptResult is returned as executionResult by /console/scripting/execute.
 	scriptResult string
 	lastScript   string
+	lastCommit   string
+	// mux lets a test add handlers for more endpoints.
+	mux *http.ServeMux
 }
 
 func newFakeHAC(t *testing.T) *fakeHAC {
@@ -42,6 +45,7 @@ func newFakeHAC(t *testing.T) *fakeHAC {
 	mux.HandleFunc("/login", fake.handleLoginPage)
 	mux.HandleFunc("/j_spring_security_check", fake.handleLogin)
 	mux.HandleFunc("/console/scripting/execute", fake.handleScript)
+	fake.mux = mux
 	fake.server = httptest.NewServer(mux)
 	t.Cleanup(fake.server.Close)
 	return fake
@@ -115,6 +119,7 @@ func (f *fakeHAC) handleScript(w http.ResponseWriter, r *http.Request) {
 
 	f.mutex.Lock()
 	f.lastScript = r.Form.Get("script")
+	f.lastCommit = r.Form.Get("commit")
 	result := f.scriptResult
 	f.mutex.Unlock()
 

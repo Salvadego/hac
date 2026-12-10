@@ -91,7 +91,39 @@ _, err := client.Templates.Run(ctx, hac.TemplateRun{
 * A template starts with `// <name>: <what it does>`, documents `Params:` and `Returns:`,
   and returns `JsonOutput.toJson(...)`. Throw an `Exception` for bad input: an
   `assert` failure is an `Error`, which HAC turns into an HTML error page.
-* Shipped: `ping`, `config_get`, `loggers`.
+* Shipped: `ping`, `config_get`, `loggers`, `type_list`, `type_info`, `cronjobs`,
+  `cronjob_run`, `cronjob_abort`, `cronjob_logs`, `log_files`, `log_tail`, `log_capture`,
+  `item_get`.
+
+## Platform services
+
+Typed wrappers, mostly over the templates, so callers never handle Groovy or JSON:
+
+| Service | Methods | Via |
+|---|---|---|
+| `client.Properties` | `Get`, `List`, `Set`, `Delete` | `config_get`; `/platform/configstore`, `/platform/configdelete` |
+| `client.TypeSystem` | `List`, `Get` (attributes, element types, persistence) | `type_list`, `type_info` |
+| `client.CronJobs` | `List`, `Run`, `Abort`, `Logs` (unzips log files) | `cronjobs`, `cronjob_*` |
+| `client.Log` | `Loggers`; `Capture`, `CaptureStatus`, `CaptureStop` (in-memory, any server); `Files`, `Tail` (log files) | `loggers`, `log_capture`, `log_files`, `log_tail` |
+| `client.Items` | `Get` (attributes of the item with a PK) | `item_get` |
+
+```go
+created, err := client.Properties.Set(ctx, "my.flag", "true") // runtime only, lost on restart
+info, err := client.TypeSystem.Get(ctx, "Product")
+tail, err := client.Log.Tail(ctx, hac.LogTailRequest{Lines: 100})
+next, err := client.Log.Tail(ctx, hac.LogTailRequest{Lines: 1, Offset: &tail.Offset})
+```
+
+`Log.Capture` works where no log files exist (CCv2): it adds a temporary Log4j2 appender
+with a bounded ring buffer to the node that answers, which switches itself off after a TTL
+without reads. Pass back `Next` per host in `Cursors` to follow; `Started`, `Dropped` and a
+changing `Host` tell you when events were missed. `profile.Profile.LooksLikeProduction`
+(the `production` setting, or prd/prod/-p1- in the name or address) tells callers to ask
+before starting one.
+
+Every list takes a `Limit` (0 means 200, at most 10000) and reports `Truncated`; tails
+and logs take 1..5000 lines. Arguments are checked before anything is sent. Reads
+run rolled back; `CronJobs.Run` and `Abort` commit, as they must.
 
 ## Errors
 

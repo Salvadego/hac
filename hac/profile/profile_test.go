@@ -168,3 +168,25 @@ func TestFromEnvironmentWithNothingIsAnError(t *testing.T) {
 		t.Fatal("want an error with no config and no variables")
 	}
 }
+
+func TestLooksLikeProduction(t *testing.T) {
+	yes, no := true, false
+	cases := []struct {
+		name, address string
+		production    *bool
+		want          bool
+	}{
+		{"Local", "https://localhost:9002", nil, false},
+		{"ShopPRD", "https://example.invalid", nil, true},
+		{"Shop", "https://api.cxyz-shop1-p1-public.model-t.cc.commerce.ondemand.com", nil, true},
+		{"Shop", "https://api.cxyz-shop1-s1-public.model-t.cc.commerce.ondemand.com", nil, false},
+		{"prod-like-name", "https://x", &no, false},
+		{"Shop", "https://x", &yes, true},
+	}
+	for _, c := range cases {
+		p := &Profile{Name: c.name, Client: Client{Address: c.address, Production: c.production}}
+		if got := p.LooksLikeProduction(); got != c.want {
+			t.Errorf("%s %s production=%v: got %v", c.name, c.address, c.production, got)
+		}
+	}
+}
